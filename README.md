@@ -69,7 +69,7 @@ cargo build --release
 **Display Options**
 - s: Change sort field (name, size, address, section, source)
 - r: Reverse sort order
-- d: Toggle detailed view for selected symbol
+- d, Space: Toggle detailed view with source preview for selected symbol
 - 1-9: Quick select section by number
 - h/F1: Toggle help screen
 

@@ -23,7 +23,7 @@ Keyboard Controls:
   Display:
     s: Change sort field (name, size, address, section, source)
     r: Reverse sort order
-    d: Toggle detail view
+    d, Space: Toggle detail view with source code preview
     1-9: Quick select section
     
   Filtering & Searching:
@@ -79,9 +79,7 @@ pub fn draw(f: &mut Frame, app: &App) {
     
     // Draw detailed view if enabled
     if app.show_details() {
-        if let Some(symbol) = app.selected_symbol() {
-            draw_symbol_details(f, symbol);
-        }
+        draw_symbol_details(f, app);
     }
 }
 
@@ -355,60 +353,121 @@ fn draw_input_popup(f: &mut Frame, title: &str, input_text: &str) {
     f.render_widget(input, area);
 }
 
-fn draw_symbol_details(f: &mut Frame, symbol: &crate::elf::Symbol) {
-    let area = centered_rect(80, 12, f.size());
+fn draw_symbol_details(f: &mut Frame, app: &App) {
+    // Increase the height to accommodate source code preview
+    let area = centered_rect(80, 20, f.size());
     
     // Clear the area
     f.render_widget(Clear, area);
     
-    // Create content
-    let mut content = Vec::new();
-    
-    content.push(Line::from(vec![
-        Span::styled("Name: ", Style::default().fg(Color::Yellow)),
-        Span::raw(&symbol.name),
-    ]));
-    
-    content.push(Line::from(vec![
-        Span::styled("Size: ", Style::default().fg(Color::Yellow)),
-        Span::raw(format_size(symbol.size)),
-    ]));
-    
-    content.push(Line::from(vec![
-        Span::styled("Address: ", Style::default().fg(Color::Yellow)),
-        Span::raw(format!("0x{:x}", symbol.address)),
-    ]));
-    
-    content.push(Line::from(vec![
-        Span::styled("Section: ", Style::default().fg(Color::Yellow)),
-        Span::raw(&symbol.section),
-    ]));
-    
-    content.push(Line::from(vec![
-        Span::styled("Source File: ", Style::default().fg(Color::Yellow)),
-        Span::raw(symbol.source_file.as_deref().unwrap_or("-")),
-    ]));
-    
-    content.push(Line::from(vec![
-        Span::styled("Source Line: ", Style::default().fg(Color::Yellow)),
-        Span::raw(symbol.source_line.map(|l| l.to_string()).unwrap_or_else(|| "-".to_string())),
-    ]));
-    
-    // Add empty line
-    content.push(Line::from(""));
-    
-    // Add instructions
-    content.push(Line::from(Span::styled(
-        "Press 'd' to close this view",
-        Style::default().fg(Color::Cyan),
-    )));
-    
-    let details = Paragraph::new(Text::from(content))
-        .block(Block::default().borders(Borders::ALL).title("Symbol Details"))
-        .style(Style::default().fg(Color::White))
-        .alignment(ratatui::layout::Alignment::Left);
-    
-    f.render_widget(details, area);
+    if let Some(symbol) = app.selected_symbol() {
+        // Create a layout with two sections: details and source preview
+        let chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(9),  // Symbol details
+                Constraint::Min(0),     // Source preview (takes remaining space)
+            ])
+            .split(area);
+        
+        // Create content for symbol details
+        let mut content = Vec::new();
+        
+        content.push(Line::from(vec![
+            Span::styled("Name: ", Style::default().fg(Color::Yellow)),
+            Span::raw(&symbol.name),
+        ]));
+        
+        content.push(Line::from(vec![
+            Span::styled("Size: ", Style::default().fg(Color::Yellow)),
+            Span::raw(format_size(symbol.size)),
+        ]));
+        
+        content.push(Line::from(vec![
+            Span::styled("Address: ", Style::default().fg(Color::Yellow)),
+            Span::raw(format!("0x{:x}", symbol.address)),
+        ]));
+        
+        content.push(Line::from(vec![
+            Span::styled("Section: ", Style::default().fg(Color::Yellow)),
+            Span::raw(&symbol.section),
+        ]));
+        
+        content.push(Line::from(vec![
+            Span::styled("Source File: ", Style::default().fg(Color::Yellow)),
+            Span::raw(symbol.source_file.as_deref().unwrap_or("-")),
+        ]));
+        
+        content.push(Line::from(vec![
+            Span::styled("Source Line: ", Style::default().fg(Color::Yellow)),
+            Span::raw(symbol.source_line.map(|l| l.to_string()).unwrap_or_else(|| "-".to_string())),
+        ]));
+        
+        // Add instructions
+        content.push(Line::from(""));
+        content.push(Line::from(Span::styled(
+            "Press 'd' or Space to close this view",
+            Style::default().fg(Color::Cyan),
+        )));
+        
+        let details = Paragraph::new(Text::from(content))
+            .block(Block::default().borders(Borders::ALL).title("Symbol Details"))
+            .style(Style::default().fg(Color::White))
+            .alignment(ratatui::layout::Alignment::Left);
+        
+        f.render_widget(details, chunks[0]);
+        
+        // Draw source preview if available
+        if let Some(preview) = app.get_source_preview() {
+            let mut preview_content = Vec::new();
+            
+            if let Some(error) = preview.error {
+                // Show error message
+                preview_content.push(Line::from(vec![
+                    Span::styled("Error: ", Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)),
+                    Span::styled(error, Style::default().fg(Color::Red)),
+                ]));
+            } else {
+                // Show file path
+                preview_content.push(Line::from(vec![
+                    Span::styled("File: ", Style::default().fg(Color::Yellow)),
+                    Span::raw(&preview.file_path),
+                ]));
+                
+                // Add empty line
+                preview_content.push(Line::from(""));
+                
+                // Show source code
+                for (line_num, line_content) in &preview.content {
+                    // Highlight the current line
+                    if *line_num == preview.line_number {
+                        preview_content.push(Line::from(vec![
+                            Span::styled(
+                                format!("{:4} ", line_num),
+                                Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)
+                            ),
+                            Span::styled(
+                                line_content,
+                                Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)
+                            ),
+                        ]));
+                    } else {
+                        preview_content.push(Line::from(vec![
+                            Span::styled(format!("{:4} ", line_num), Style::default().fg(Color::DarkGray)),
+                            Span::raw(line_content),
+                        ]));
+                    }
+                }
+            }
+            
+            let source_preview = Paragraph::new(Text::from(preview_content))
+                .block(Block::default().borders(Borders::ALL).title("Source Preview"))
+                .style(Style::default().fg(Color::White))
+                .alignment(ratatui::layout::Alignment::Left);
+            
+            f.render_widget(source_preview, chunks[1]);
+        }
+    }
 }
 
 /// Helper function to create a centered rect using up certain percentage of the available rect

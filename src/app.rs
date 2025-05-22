@@ -14,6 +14,15 @@ use tui_input::{backend::crossterm::EventHandler, Input};
 use crate::elf::{ElfFile, Symbol};
 use crate::ui;
 
+// Structure to hold source code preview information
+#[derive(Debug, Clone)]
+pub struct SourcePreview {
+    pub file_path: String,
+    pub line_number: u32,
+    pub content: Vec<(u32, String)>, // Line number and content
+    pub error: Option<String>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SortField {
     Name,
@@ -280,7 +289,7 @@ impl App {
                         }
                         
                         // Toggle detail view
-                        (KeyCode::Char('d'), KeyModifiers::NONE) => {
+                        (KeyCode::Char('d'), KeyModifiers::NONE) | (KeyCode::Char(' '), _) => {
                             self.show_details = !self.show_details;
                         }
                         
@@ -768,5 +777,51 @@ impl App {
     
     pub fn section_select_scroll(&self) -> usize {
         self.section_select_scroll
+    }
+    
+    // Method to get source code preview for the selected symbol
+    pub fn get_source_preview(&self) -> Option<SourcePreview> {
+        if let Some(symbol) = self.selected_symbol() {
+            // If symbol has source file and line information
+            if let (Some(file_path), Some(line_number)) = (&symbol.source_file, symbol.source_line) {
+                // Try to read the source file
+                match std::fs::read_to_string(file_path) {
+                    Ok(content) => {
+                        // Split into lines
+                        let lines: Vec<String> = content.lines().map(String::from).collect();
+                        
+                        // Line number is 1-based, but vector is 0-based
+                        let line_idx = line_number.saturating_sub(1) as usize;
+                        
+                        // Calculate the range to show (5 lines before and after)
+                        let context_lines = 5;
+                        let start_line = line_idx.saturating_sub(context_lines);
+                        let end_line = std::cmp::min(line_idx + context_lines + 1, lines.len());
+                        
+                        // Extract the lines with their line numbers
+                        let preview_lines: Vec<(u32, String)> = (start_line..end_line)
+                            .map(|idx| ((idx + 1) as u32, lines[idx].clone()))
+                            .collect();
+                        
+                        return Some(SourcePreview {
+                            file_path: file_path.clone(),
+                            line_number,
+                            content: preview_lines,
+                            error: None,
+                        });
+                    },
+                    Err(e) => {
+                        // Return error information
+                        return Some(SourcePreview {
+                            file_path: file_path.clone(),
+                            line_number,
+                            content: Vec::new(),
+                            error: Some(format!("Error reading source file: {}", e)),
+                        });
+                    }
+                }
+            }
+        }
+        None
     }
 }
