@@ -1,0 +1,132 @@
+    // Update scroll position based on selected index
+    fn update_scroll(&mut self) {
+        if self.filtered_symbols.is_empty() {
+            self.scroll_offset = 0;
+            return;
+        }
+
+        // Make sure selected index is visible
+        if self.selected_index < self.scroll_offset {
+            // Need to scroll up
+            self.scroll_offset = self.selected_index;
+        } else if self.selected_index >= self.scroll_offset + self.visible_height {
+            // Need to scroll down
+            self.scroll_offset = self.selected_index - self.visible_height + 1;
+        }
+    }
+
+    // Search functions
+    fn search_next_from_current(&mut self) {
+        if self.search_input.value().is_empty() || self.filtered_symbols.is_empty() {
+            return;
+        }
+
+        let search_term = self.search_input.value().to_lowercase();
+        let start_idx = self.selected_index;
+        
+        // Search forward from current position
+        for i in 0..self.filtered_symbols.len() {
+            let idx = (start_idx + i + 1) % self.filtered_symbols.len();
+            let symbol = &self.filtered_symbols[idx];
+            
+            if self.symbol_matches_search(symbol, &search_term) {
+                self.selected_index = idx;
+                self.last_search_match = Some(idx);
+                self.update_scroll();
+                return;
+            }
+        }
+    }
+
+    fn search_next(&mut self) {
+        if self.search_input.value().is_empty() || self.filtered_symbols.is_empty() {
+            return;
+        }
+
+        let search_term = self.search_input.value().to_lowercase();
+        let start_idx = self.selected_index;
+        
+        // Search forward from current position
+        for i in 0..self.filtered_symbols.len() {
+            let idx = (start_idx + i + 1) % self.filtered_symbols.len();
+            let symbol = &self.filtered_symbols[idx];
+            
+            if self.symbol_matches_search(symbol, &search_term) {
+                self.selected_index = idx;
+                self.last_search_match = Some(idx);
+                self.update_scroll();
+                return;
+            }
+        }
+    }
+
+    fn search_prev(&mut self) {
+        if self.search_input.value().is_empty() || self.filtered_symbols.is_empty() {
+            return;
+        }
+
+        let search_term = self.search_input.value().to_lowercase();
+        let start_idx = self.selected_index;
+        
+        // Search backward from current position
+        for i in 0..self.filtered_symbols.len() {
+            let idx = if start_idx >= i + 1 {
+                start_idx - (i + 1)
+            } else {
+                self.filtered_symbols.len() - (i + 1 - start_idx)
+            };
+            
+            let symbol = &self.filtered_symbols[idx];
+            
+            if self.symbol_matches_search(symbol, &search_term) {
+                self.selected_index = idx;
+                self.last_search_match = Some(idx);
+                self.update_scroll();
+                return;
+            }
+        }
+    }
+
+    fn symbol_matches_search(&self, symbol: &Symbol, search_term: &str) -> bool {
+        symbol.name.to_lowercase().contains(search_term) ||
+        symbol.section.to_lowercase().contains(search_term) ||
+        symbol.source_file.as_ref().map_or(false, |s| s.to_lowercase().contains(search_term))
+    }
+
+    // After selection changes, update scroll and check if selection is in visible area
+    fn select_next(&mut self) {
+        if !self.filtered_symbols.is_empty() {
+            self.selected_index = (self.selected_index + 1) % self.filtered_symbols.len();
+            self.update_scroll();
+        }
+    }
+    
+    fn select_prev(&mut self) {
+        if !self.filtered_symbols.is_empty() {
+            self.selected_index = if self.selected_index > 0 {
+                self.selected_index - 1
+            } else {
+                self.filtered_symbols.len() - 1
+            };
+            self.update_scroll();
+        }
+    }
+    
+    fn select_page_down(&mut self) {
+        if !self.filtered_symbols.is_empty() {
+            // Move down by a page
+            let page_size = self.visible_height;
+            let max_idx = self.filtered_symbols.len() - 1;
+            self.selected_index = std::cmp::min(self.selected_index + page_size, max_idx);
+            self.update_scroll();
+        }
+    }
+    
+    fn select_page_up(&mut self) {
+        if !self.filtered_symbols.is_empty() {
+            // Move up by a page
+            let page_size = self.visible_height;
+            self.selected_index = self.selected_index.saturating_sub(page_size);
+            self.update_scroll();
+        }
+    }

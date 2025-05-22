@@ -58,15 +58,29 @@ cargo build --release
 
 #### TUI Controls
 
+**Navigation**
 - Arrow keys/j/k: Navigate up and down
-- s: Change sort field
+- PgDown/Ctrl+d: Page down
+- PgUp/Ctrl+u: Page up
+- Home/g: Go to beginning
+- End/G: Go to end
+- q/Ctrl+c/Esc: Quit
+
+**Display Options**
+- s: Change sort field (name, size, address, section, source)
 - r: Reverse sort order
+- d: Toggle detailed view for selected symbol
+- 1-9: Quick select section by number
+- h/F1: Toggle help screen
+
+**Filtering & Searching**
 - f: Filter symbols by text
+- /: Search symbols
+- Ctrl+n: Next search match
+- Ctrl+p: Previous search match
 - c: Clear filter
 - a: Show all sections
 - Enter: Filter by section of selected symbol
-- h: Toggle help screen
-- q/Ctrl+c: Quit
 
 ## License
 

@@ -1,0 +1,152 @@
+fn draw_section_tabs(f: &mut Frame, app: &App, area: Rect) {
+    let sections = app.sections();
+    if sections.is_empty() {
+        return;
+    }
+
+    // Display the first 9 sections with numbers 1-9
+    let max_display = std::cmp::min(sections.len(), 9);
+    let mut tab_titles: Vec<Line> = Vec::with_capacity(max_display + 1);
+    
+    // Add "All" tab
+    let all_style = if app.selected_section().is_none() {
+        Style::default().fg(Color::Black).bg(Color::White)
+    } else {
+        Style::default()
+    };
+    tab_titles.push(Line::from(vec![
+        Span::styled("0", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)),
+        Span::raw(":"),
+        Span::styled("All", all_style),
+    ]));
+    
+    // Add section tabs with numbers
+    for (i, section) in sections.iter().take(max_display).enumerate() {
+        let number = i + 1;
+        let section_style = if let Some(selected) = app.selected_section() {
+            if selected == section {
+                Style::default().fg(Color::Black).bg(Color::White)
+            } else {
+                Style::default()
+            }
+        } else {
+            Style::default()
+        };
+        
+        tab_titles.push(Line::from(vec![
+            Span::styled(number.to_string(), Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)),
+            Span::raw(":"),
+            Span::styled(section.clone(), section_style),
+        ]));
+    }
+    
+    let tabs = Tabs::new(tab_titles)
+        .block(Block::default().borders(Borders::ALL).title("Sections"))
+        .style(Style::default())
+        .highlight_style(Style::default().fg(Color::Black).bg(Color::White))
+        .divider(Span::raw(" | "));
+    
+    f.render_widget(tabs, area);
+}
+
+fn draw_input_popup(f: &mut Frame, title: &str, input_text: &str) {
+    let area = centered_rect(60, 3, f.size());
+    
+    // Clear the area
+    f.render_widget(Clear, area);
+    
+    // Create the popup
+    let input = Paragraph::new(input_text)
+        .style(Style::default().fg(Color::Yellow))
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title(format!("{} (press Enter to apply, Esc to cancel)", title))
+                .border_style(Style::default().fg(Color::Magenta)),
+        );
+    
+    // Show cursor at end of input
+    f.set_cursor(
+        area.x + input_text.len() as u16 + 1, // +1 for border
+        area.y + 1,
+    );
+    
+    f.render_widget(input, area);
+}
+
+fn draw_symbol_details(f: &mut Frame, symbol: &crate::elf::Symbol) {
+    let area = centered_rect(80, 12, f.size());
+    
+    // Clear the area
+    f.render_widget(Clear, area);
+    
+    // Create content
+    let mut content = Vec::new();
+    
+    content.push(Line::from(vec![
+        Span::styled("Name: ", Style::default().fg(Color::Yellow)),
+        Span::raw(&symbol.name),
+    ]));
+    
+    content.push(Line::from(vec![
+        Span::styled("Size: ", Style::default().fg(Color::Yellow)),
+        Span::raw(format_size(symbol.size)),
+    ]));
+    
+    content.push(Line::from(vec![
+        Span::styled("Address: ", Style::default().fg(Color::Yellow)),
+        Span::raw(format!("0x{:x}", symbol.address)),
+    ]));
+    
+    content.push(Line::from(vec![
+        Span::styled("Section: ", Style::default().fg(Color::Yellow)),
+        Span::raw(&symbol.section),
+    ]));
+    
+    content.push(Line::from(vec![
+        Span::styled("Source File: ", Style::default().fg(Color::Yellow)),
+        Span::raw(symbol.source_file.as_deref().unwrap_or("-")),
+    ]));
+    
+    content.push(Line::from(vec![
+        Span::styled("Source Line: ", Style::default().fg(Color::Yellow)),
+        Span::raw(symbol.source_line.map(|l| l.to_string()).unwrap_or_else(|| "-".to_string())),
+    ]));
+    
+    // Add empty line
+    content.push(Line::from(""));
+    
+    // Add instructions
+    content.push(Line::from(Span::styled(
+        "Press 'd' to close this view",
+        Style::default().fg(Color::Cyan),
+    )));
+    
+    let details = Paragraph::new(Text::from(content))
+        .block(Block::default().borders(Borders::ALL).title("Symbol Details"))
+        .style(Style::default().fg(Color::White))
+        .alignment(ratatui::layout::Alignment::Left);
+    
+    f.render_widget(details, area);
+}
+
+/// Helper function to create a centered rect using up certain percentage of the available rect
+fn centered_rect(percent_x: u16, height: u16, r: Rect) -> Rect {
+    let popup_layout = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Percentage((100 - height) / 2),
+            Constraint::Length(height),
+            Constraint::Percentage((100 - height) / 2),
+        ])
+        .split(r);
+
+    Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([
+            Constraint::Percentage((100 - percent_x) / 2),
+            Constraint::Percentage(percent_x),
+            Constraint::Percentage((100 - percent_x) / 2),
+        ])
+        .split(popup_layout[1])[1]
+}

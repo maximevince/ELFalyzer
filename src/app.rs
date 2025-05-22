@@ -60,17 +60,31 @@ impl SortOrder {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputMode {
+    Normal,
+    Filter,
+    Search,
+    SectionSelect,
+}
+
 pub struct App {
     elf_file: ElfFile,
     symbols: Vec<Symbol>,
     filtered_symbols: Vec<Symbol>,
     selected_section: Option<String>,
     filter_input: Input,
-    filter_editing: bool,
+    search_input: Input,
+    input_mode: InputMode,
     sort_field: SortField,
     sort_order: SortOrder,
     selected_index: usize,
+    scroll_offset: usize,
+    section_select_index: usize,
+    last_search_match: Option<usize>,
     show_help: bool,
+    show_details: bool,
+    visible_height: usize,
 }
 
 impl App {
@@ -86,11 +100,17 @@ impl App {
             filtered_symbols: Vec::new(),
             selected_section: None,
             filter_input: Input::default(),
-            filter_editing: false,
+            search_input: Input::default(),
+            input_mode: InputMode::Normal,
             sort_field: SortField::Size,
             sort_order: SortOrder::Descending,
             selected_index: 0,
+            scroll_offset: 0,
+            section_select_index: 0,
+            last_search_match: None,
             show_help: false,
+            show_details: false,
+            visible_height: 20, // Will be adjusted based on terminal size
         };
         
         app.apply_filters();
@@ -100,41 +120,19 @@ impl App {
     }
     
     pub fn run(&mut self) -> Result<()> {
+        // Make sure the initial state is consistent
+        self.apply_filters();
+        self.sort_symbols();
+        
         // Setup terminal
-        eprintln!("Enabling raw mode...");
-        match enable_raw_mode() {
-            Ok(_) => eprintln!("Raw mode enabled"),
-            Err(e) => {
-                eprintln!("Failed to enable raw mode: {}", e);
-                return Err(anyhow::anyhow!("Failed to enable raw mode: {}", e));
-            }
-        }
+        enable_raw_mode()?;
         
-        eprintln!("Setting up terminal...");
+        // We're running in a TTY - if not, we'd get an error above
         let mut stdout = io::stdout();
-        
-        match execute!(stdout, EnterAlternateScreen, EnableMouseCapture) {
-            Ok(_) => eprintln!("Terminal configured"),
-            Err(e) => {
-                eprintln!("Failed to configure terminal: {}", e);
-                disable_raw_mode()?;
-                return Err(anyhow::anyhow!("Failed to configure terminal: {}", e));
-            }
-        }
+        execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
         
         let backend = CrosstermBackend::new(stdout);
-        
-        let mut terminal = match Terminal::new(backend) {
-            Ok(t) => {
-                eprintln!("Terminal created");
-                t
-            },
-            Err(e) => {
-                eprintln!("Failed to create terminal: {}", e);
-                disable_raw_mode()?;
-                return Err(anyhow::anyhow!("Failed to create terminal: {}", e));
-            }
-        };
+        let mut terminal = Terminal::new(backend)?;
         
         // Main loop
         let result = self.main_loop(&mut terminal);
@@ -155,59 +153,143 @@ impl App {
         loop {
             terminal.draw(|f| ui::draw(f, self))?;
             
+            // Update visible height from terminal size
+            if let Ok(size) = terminal.size() {
+                // Adjust for header (3) + section tabs (2) + status bar (1) + borders
+                self.visible_height = size.height as usize - 6;
+                self.update_scroll();
+            }
+            
             if event::poll(Duration::from_millis(100))? {
                 if let Event::Key(key) = event::read()? {
-                    // Handle filter input mode
-                    if self.filter_editing {
-                        match (key.code, key.modifiers) {
-                            (KeyCode::Esc, _) => {
-                                self.filter_editing = false;
+                    // Handle different input modes
+                    match self.input_mode {
+                        InputMode::Filter => {
+                            match (key.code, key.modifiers) {
+                                (KeyCode::Esc, _) => {
+                                    self.input_mode = InputMode::Normal;
+                                }
+                                (KeyCode::Enter, _) => {
+                                    self.input_mode = InputMode::Normal;
+                                    self.apply_filters();
+                                }
+                                _ => {
+                                    self.filter_input.handle_event(&Event::Key(key));
+                                    self.apply_filters();
+                                }
                             }
-                            (KeyCode::Enter, _) => {
-                                self.filter_editing = false;
-                                self.apply_filters();
-                            }
-                            _ => {
-                                self.filter_input.handle_event(&Event::Key(key));
-                                self.apply_filters();
-                            }
+                            continue;
                         }
-                        continue;
-                    }
-                    
-                    // Handle normal mode
-                    match (key.code, key.modifiers) {
-                        (KeyCode::Char('q'), _) | (KeyCode::Char('c'), KeyModifiers::CONTROL) => {
+                        
+                        InputMode::Search => {
+                            match (key.code, key.modifiers) {
+                                (KeyCode::Esc, _) => {
+                                    self.input_mode = InputMode::Normal;
+                                }
+                                (KeyCode::Enter, _) => {
+                                    self.search_next();
+                                    self.input_mode = InputMode::Normal;
+                                }
+                                (KeyCode::Char('n'), KeyModifiers::CONTROL) => {
+                                    self.search_next();
+                                }
+                                (KeyCode::Char('p'), KeyModifiers::CONTROL) => {
+                                    self.search_prev();
+                                }
+                                _ => {
+                                    self.search_input.handle_event(&Event::Key(key));
+                                    // Search as you type
+                                    self.search_next_from_current();
+                                }
+                            }
+                            continue;
+                        }
+                        
+                        InputMode::Normal => {
+                            // Handle normal mode
+                            match (key.code, key.modifiers) {
+                        // Exit
+                        (KeyCode::Char('q'), _) | (KeyCode::Char('c'), KeyModifiers::CONTROL) | (KeyCode::Esc, _) => {
                             return Ok(());
                         }
-                        (KeyCode::Char('h'), _) => {
+                        
+                        // Toggle help
+                        (KeyCode::Char('h'), _) | (KeyCode::F(1), _) => {
                             self.show_help = !self.show_help;
                         }
+                        
+                        // Change sort field
                         (KeyCode::Char('s'), _) => {
                             self.sort_field = self.sort_field.next();
                             self.sort_symbols();
                         }
+                        
+                        // Reverse sort order
                         (KeyCode::Char('r'), _) => {
                             self.sort_order = self.sort_order.toggle();
                             self.sort_symbols();
                         }
+                        
+                        // Filter by text
                         (KeyCode::Char('f'), _) => {
-                            self.filter_editing = true;
+                            self.input_mode = InputMode::Filter;
                         }
+                        
+                        // Search
+                        (KeyCode::Char('/'), _) => {
+                            self.input_mode = InputMode::Search;
+                        }
+                        
+                        // Clear filter
                         (KeyCode::Char('c'), _) => {
                             self.filter_input = Input::default();
                             self.apply_filters();
                         }
+                        
+                        // Toggle detail view
+                        (KeyCode::Char('d'), KeyModifiers::NONE) => {
+                            self.show_details = !self.show_details;
+                        }
+                        
+                        // Show all sections
                         (KeyCode::Char('a'), _) => {
                             self.selected_section = None;
                             self.apply_filters();
                         }
+                        
+                        // Navigation: Single line down
                         (KeyCode::Down, _) | (KeyCode::Char('j'), _) => {
                             self.select_next();
                         }
+                        
+                        // Navigation: Single line up
                         (KeyCode::Up, _) | (KeyCode::Char('k'), _) => {
                             self.select_prev();
                         }
+                        
+                        // Navigation: Page down
+                        (KeyCode::PageDown, _) | (KeyCode::Char('d'), KeyModifiers::CONTROL) => {
+                            self.select_page_down();
+                        }
+                        
+                        // Navigation: Page up
+                        (KeyCode::PageUp, _) | (KeyCode::Char('u'), KeyModifiers::CONTROL) => {
+                            self.select_page_up();
+                        }
+                        
+                        // Navigation: Go to beginning
+                        (KeyCode::Home, _) | (KeyCode::Char('g'), _) => {
+                            self.selected_index = 0;
+                        }
+                        
+                        // Navigation: Go to end
+                        (KeyCode::End, _) | (KeyCode::Char('G'), _) => {
+                            if !self.filtered_symbols.is_empty() {
+                                self.selected_index = self.filtered_symbols.len() - 1;
+                            }
+                        }
+                        
+                        // Filter by section of selected symbol
                         (KeyCode::Enter, _) => {
                             // If there's a section at this index, select it
                             if let Some(symbol) = self.filtered_symbols.get(self.selected_index) {
@@ -215,16 +297,126 @@ impl App {
                                 self.apply_filters();
                             }
                         }
-                        _ => {}
+                        
+                        // Section tabs
+                        (KeyCode::Char(n), _) if n.is_digit(10) && n != '0' => {
+                            // Get the section at index n-1
+                            let idx = n.to_digit(10).unwrap() as usize - 1;
+                            if let Some(section) = self.elf_file.sections.get(idx) {
+                                self.selected_section = Some(section.clone());
+                                self.apply_filters();
+                            }
+                        }
+                                
+                                _ => {}
+                            }
+                        }
                     }
                 }
             }
         }
     }
     
+    // Update scroll position based on selected index
+    fn update_scroll(&mut self) {
+        if self.filtered_symbols.is_empty() {
+            self.scroll_offset = 0;
+            return;
+        }
+
+        // Make sure selected index is visible
+        if self.selected_index < self.scroll_offset {
+            // Need to scroll up
+            self.scroll_offset = self.selected_index;
+        } else if self.selected_index >= self.scroll_offset + self.visible_height {
+            // Need to scroll down
+            self.scroll_offset = self.selected_index - self.visible_height + 1;
+        }
+    }
+
+    // Search functions
+    fn search_next_from_current(&mut self) {
+        if self.search_input.value().is_empty() || self.filtered_symbols.is_empty() {
+            return;
+        }
+
+        let search_term = self.search_input.value().to_lowercase();
+        let start_idx = self.selected_index;
+        
+        // Search forward from current position
+        for i in 0..self.filtered_symbols.len() {
+            let idx = (start_idx + i + 1) % self.filtered_symbols.len();
+            let symbol = &self.filtered_symbols[idx];
+            
+            if self.symbol_matches_search(symbol, &search_term) {
+                self.selected_index = idx;
+                self.last_search_match = Some(idx);
+                self.update_scroll();
+                return;
+            }
+        }
+    }
+
+    fn search_next(&mut self) {
+        if self.search_input.value().is_empty() || self.filtered_symbols.is_empty() {
+            return;
+        }
+
+        let search_term = self.search_input.value().to_lowercase();
+        let start_idx = self.selected_index;
+        
+        // Search forward from current position
+        for i in 0..self.filtered_symbols.len() {
+            let idx = (start_idx + i + 1) % self.filtered_symbols.len();
+            let symbol = &self.filtered_symbols[idx];
+            
+            if self.symbol_matches_search(symbol, &search_term) {
+                self.selected_index = idx;
+                self.last_search_match = Some(idx);
+                self.update_scroll();
+                return;
+            }
+        }
+    }
+
+    fn search_prev(&mut self) {
+        if self.search_input.value().is_empty() || self.filtered_symbols.is_empty() {
+            return;
+        }
+
+        let search_term = self.search_input.value().to_lowercase();
+        let start_idx = self.selected_index;
+        
+        // Search backward from current position
+        for i in 0..self.filtered_symbols.len() {
+            let idx = if start_idx >= i + 1 {
+                start_idx - (i + 1)
+            } else {
+                self.filtered_symbols.len() - (i + 1 - start_idx)
+            };
+            
+            let symbol = &self.filtered_symbols[idx];
+            
+            if self.symbol_matches_search(symbol, &search_term) {
+                self.selected_index = idx;
+                self.last_search_match = Some(idx);
+                self.update_scroll();
+                return;
+            }
+        }
+    }
+
+    fn symbol_matches_search(&self, symbol: &Symbol, search_term: &str) -> bool {
+        symbol.name.to_lowercase().contains(search_term) ||
+        symbol.section.to_lowercase().contains(search_term) ||
+        symbol.source_file.as_ref().map_or(false, |s| s.to_lowercase().contains(search_term))
+    }
+
+    // After selection changes, update scroll and check if selection is in visible area
     fn select_next(&mut self) {
         if !self.filtered_symbols.is_empty() {
             self.selected_index = (self.selected_index + 1) % self.filtered_symbols.len();
+            self.update_scroll();
         }
     }
     
@@ -235,6 +427,26 @@ impl App {
             } else {
                 self.filtered_symbols.len() - 1
             };
+            self.update_scroll();
+        }
+    }
+    
+    fn select_page_down(&mut self) {
+        if !self.filtered_symbols.is_empty() {
+            // Move down by a page
+            let page_size = self.visible_height;
+            let max_idx = self.filtered_symbols.len() - 1;
+            self.selected_index = std::cmp::min(self.selected_index + page_size, max_idx);
+            self.update_scroll();
+        }
+    }
+    
+    fn select_page_up(&mut self) {
+        if !self.filtered_symbols.is_empty() {
+            // Move up by a page
+            let page_size = self.visible_height;
+            self.selected_index = self.selected_index.saturating_sub(page_size);
+            self.update_scroll();
         }
     }
     
@@ -303,8 +515,37 @@ impl App {
         &self.filtered_symbols
     }
     
+    pub fn visible_symbols(&self) -> &[Symbol] {
+        if self.filtered_symbols.is_empty() {
+            return &[];
+        }
+        
+        let end = std::cmp::min(
+            self.scroll_offset + self.visible_height,
+            self.filtered_symbols.len()
+        );
+        
+        if self.scroll_offset < end {
+            &self.filtered_symbols[self.scroll_offset..end]
+        } else {
+            &[]
+        }
+    }
+    
     pub fn selected_index(&self) -> usize {
         self.selected_index
+    }
+    
+    pub fn scroll_offset(&self) -> usize {
+        self.scroll_offset
+    }
+    
+    pub fn visible_selected_index(&self) -> usize {
+        self.selected_index.saturating_sub(self.scroll_offset)
+    }
+    
+    pub fn selected_symbol(&self) -> Option<&Symbol> {
+        self.filtered_symbols.get(self.selected_index)
     }
     
     pub fn selected_section(&self) -> Option<&str> {
@@ -327,8 +568,12 @@ impl App {
         self.filter_input.value()
     }
     
-    pub fn is_filter_editing(&self) -> bool {
-        self.filter_editing
+    pub fn search_text(&self) -> &str {
+        self.search_input.value()
+    }
+    
+    pub fn input_mode(&self) -> InputMode {
+        self.input_mode
     }
     
     pub fn file_path(&self) -> String {
@@ -337,5 +582,13 @@ impl App {
     
     pub fn show_help(&self) -> bool {
         self.show_help
+    }
+    
+    pub fn show_details(&self) -> bool {
+        self.show_details
+    }
+    
+    pub fn visible_height(&self) -> usize {
+        self.visible_height
     }
 }
