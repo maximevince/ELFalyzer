@@ -18,9 +18,12 @@ pub struct Symbol {
 }
 
 pub struct ElfFile {
+    #[allow(dead_code)]
     path: PathBuf,
     pub symbols: Vec<Symbol>,
+    #[allow(dead_code)]
     pub sections: Vec<String>,
+    #[allow(dead_code)]
     addr2line_ctx: Option<Context<gimli::EndianRcSlice<gimli::RunTimeEndian>>>,
 }
 
@@ -130,6 +133,7 @@ impl ElfFile {
         (None, None)
     }
 
+    #[allow(dead_code)]
     pub fn path(&self) -> &Path {
         &self.path
     }

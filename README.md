@@ -80,6 +80,7 @@ cargo build --release
 - Ctrl+p: Previous search match
 - c: Clear filter
 - a: Show all sections
+- S: Open section selection popup
 - Enter: Filter by section of selected symbol
 
 ## License

@@ -31,6 +31,7 @@ Keyboard Controls:
     /: Search symbols
     c: Clear filter
     a: Show all sections
+    S: Open section selection popup
     Enter: Filter by section of selected symbol
     
   Search Navigation:
@@ -67,6 +68,9 @@ pub fn draw(f: &mut Frame, app: &App) {
         },
         InputMode::Search => {
             draw_input_popup(f, "Search", app.search_text());
+        },
+        InputMode::SectionSelect => {
+            draw_section_select_popup(f, app);
         },
         InputMode::Normal => {
             // No popup
@@ -129,7 +133,22 @@ fn draw_title(f: &mut Frame, app: &App, area: Rect) {
 }
 
 fn draw_symbols_table(f: &mut Frame, app: &App, area: Rect) {
+    // Recalculate visible height based on the actual available area
+    // to ensure we only display what fits on the screen
+    // Subtract 3 for:
+    // - 1 line for table header
+    // - 1 line for top border
+    // - 1 line for bottom border
+    let max_visible_rows = area.height.saturating_sub(3) as usize;
+    
     let symbols = app.visible_symbols();
+    // Make sure we don't display more rows than can fit in the available area
+    let display_symbols = if symbols.len() > max_visible_rows {
+        &symbols[0..max_visible_rows]
+    } else {
+        symbols
+    };
+    
     let selected_idx = app.visible_selected_index();
     
     let header_cells = ["Name", "Size", "Address", "Section", "Source File", "Line"]
@@ -155,7 +174,7 @@ fn draw_symbols_table(f: &mut Frame, app: &App, area: Rect) {
         .style(Style::default().fg(Color::White))
         .height(1);
     
-    let rows = symbols.iter().enumerate().map(|(i, symbol)| {
+    let rows = display_symbols.iter().enumerate().map(|(i, symbol)| {
         let style = if i == selected_idx {
             Style::default().fg(Color::Black).bg(Color::White)
         } else {
@@ -212,6 +231,7 @@ fn draw_status_bar(f: &mut Frame, app: &App, area: Rect) {
         InputMode::Normal => "",
         InputMode::Filter => "[FILTER] ",
         InputMode::Search => "[SEARCH] ",
+        InputMode::SectionSelect => "[SECTION SELECT] ",
     };
     
     let filter_info = if !app.filter_text().is_empty() {
@@ -410,4 +430,111 @@ fn centered_rect(percent_x: u16, height: u16, r: Rect) -> Rect {
             Constraint::Percentage((100 - percent_x) / 2),
         ])
         .split(popup_layout[1])[1]
+}
+
+fn draw_section_select_popup(f: &mut Frame, app: &App) {
+    let sections = app.sections();
+    let selected_idx = app.section_select_index();
+    let scroll_offset = app.section_select_scroll();
+    
+    // Maximum number of items to display in the popup (excluding title, borders, instructions)
+    const MAX_VISIBLE_ITEMS: usize = 12;
+    
+    // Calculate popup height
+    let num_sections = sections.len();
+    let popup_height = std::cmp::min(num_sections + 5, MAX_VISIBLE_ITEMS + 5); // +5 for title, borders, instructions, and "All" option
+    
+    let area = centered_rect(60, popup_height as u16, f.size());
+    
+    // Clear the area
+    f.render_widget(Clear, area);
+    
+    // Create the content
+    let mut items = Vec::new();
+    
+    // Add scroll indicator if needed
+    if scroll_offset > 0 {
+        items.push(Line::from(vec![
+            Span::styled("↑ (more sections above)", Style::default().fg(Color::Yellow))
+        ]));
+    }
+    
+    // Calculate visible range
+    let max_display = MAX_VISIBLE_ITEMS - if scroll_offset > 0 { 1 } else { 0 } - if scroll_offset + MAX_VISIBLE_ITEMS < num_sections + 1 { 1 } else { 0 };
+    let end_idx = std::cmp::min(scroll_offset + max_display, num_sections + 1); // +1 for "All"
+    
+    // Add "All Sections" option if in visible range
+    if scroll_offset == 0 {
+        let all_style = if selected_idx == 0 {
+            Style::default().fg(Color::Black).bg(Color::White)
+        } else {
+            Style::default()
+        };
+        items.push(Line::from(vec![
+            Span::styled("All Sections", all_style)
+        ]));
+    }
+    
+    // Add individual sections in the visible range
+    for i in scroll_offset.saturating_sub(1)..end_idx.saturating_sub(1) {
+        let section_idx = i + 1; // Real index (0 is "All")
+        
+        // Skip if out of bounds
+        if section_idx >= sections.len() + 1 {
+            break;
+        }
+        
+        // Skip "All" if we've already added it or scrolled past it
+        if section_idx == 0 {
+            continue;
+        }
+        
+        let style = if section_idx == selected_idx {
+            Style::default().fg(Color::Black).bg(Color::White)
+        } else {
+            Style::default()
+        };
+        
+        if let Some(section) = sections.get(section_idx - 1) { // -1 because sections start at index 0
+            items.push(Line::from(vec![
+                Span::styled(section, style)
+            ]));
+        }
+    }
+    
+    // Add scroll indicator if there are more items below
+    if scroll_offset + max_display < num_sections + 1 {
+        items.push(Line::from(vec![
+            Span::styled("↓ (more sections below)", Style::default().fg(Color::Yellow))
+        ]));
+    }
+    
+    // Create the list
+    let content = Paragraph::new(Text::from(items))
+        .block(Block::default()
+            .borders(Borders::ALL)
+            .title("Select Section")
+            .border_style(Style::default().fg(Color::Cyan)))
+        .style(Style::default().fg(Color::White));
+    
+    f.render_widget(content, area);
+    
+    // Add instructions at the bottom
+    let instructions_area = Rect {
+        x: area.x,
+        y: area.y + area.height - 2,
+        width: area.width,
+        height: 2,
+    };
+    
+    let instructions = Paragraph::new(Text::from(vec![
+        Line::from(vec![
+            Span::raw("Up/Down: Navigate | "),
+            Span::raw("Enter: Select | "),
+            Span::raw("Esc: Cancel"),
+        ])
+    ]))
+    .style(Style::default().fg(Color::Yellow));
+    
+    f.render_widget(instructions, instructions_area);
 }

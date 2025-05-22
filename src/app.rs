@@ -81,6 +81,7 @@ pub struct App {
     selected_index: usize,
     scroll_offset: usize,
     section_select_index: usize,
+    section_select_scroll: usize,
     last_search_match: Option<usize>,
     show_help: bool,
     show_details: bool,
@@ -107,6 +108,7 @@ impl App {
             selected_index: 0,
             scroll_offset: 0,
             section_select_index: 0,
+            section_select_scroll: 0,
             last_search_match: None,
             show_help: false,
             show_details: false,
@@ -155,8 +157,12 @@ impl App {
             
             // Update visible height from terminal size
             if let Ok(size) = terminal.size() {
-                // Adjust for header (3) + section tabs (2) + status bar (1) + borders
-                self.visible_height = size.height as usize - 6;
+                // Adjust for:
+                // - Title/header: 3 lines
+                // - Section tabs: 2 lines
+                // - Status bar: 1 line
+                // - Table header & borders: 3 lines
+                self.visible_height = size.height.saturating_sub(9) as usize;
                 self.update_scroll();
             }
             
@@ -201,6 +207,33 @@ impl App {
                                     // Search as you type
                                     self.search_next_from_current();
                                 }
+                            }
+                            continue;
+                        }
+                        
+                        InputMode::SectionSelect => {
+                            match (key.code, key.modifiers) {
+                                (KeyCode::Esc, _) => {
+                                    self.input_mode = InputMode::Normal;
+                                }
+                                (KeyCode::Enter, _) => {
+                                    // Apply section selection
+                                    if self.section_select_index == 0 {
+                                        // "All" option
+                                        self.selected_section = None;
+                                    } else if let Some(section) = self.elf_file.sections.get(self.section_select_index - 1) {
+                                        self.selected_section = Some(section.clone());
+                                    }
+                                    self.apply_filters();
+                                    self.input_mode = InputMode::Normal;
+                                }
+                                (KeyCode::Down, _) | (KeyCode::Char('j'), _) => {
+                                    self.select_next_section();
+                                }
+                                (KeyCode::Up, _) | (KeyCode::Char('k'), _) => {
+                                    self.select_prev_section();
+                                }
+                                _ => {}
                             }
                             continue;
                         }
@@ -257,6 +290,12 @@ impl App {
                             self.apply_filters();
                         }
                         
+                        // Show section selection popup
+                        (KeyCode::Char('S'), _) => {
+                            self.update_section_select_index();
+                            self.input_mode = InputMode::SectionSelect;
+                        }
+                        
                         // Navigation: Single line down
                         (KeyCode::Down, _) | (KeyCode::Char('j'), _) => {
                             self.select_next();
@@ -280,12 +319,40 @@ impl App {
                         // Navigation: Go to beginning
                         (KeyCode::Home, _) | (KeyCode::Char('g'), _) => {
                             self.selected_index = 0;
+                            // Force scroll to top
+                            self.scroll_offset = 0;
+                        }
+                        
+                        // Search navigation
+                        (KeyCode::Char('n'), KeyModifiers::CONTROL) => {
+                            if !self.search_input.value().is_empty() {
+                                self.search_next();
+                            }
+                        }
+                        
+                        (KeyCode::Char('p'), KeyModifiers::CONTROL) => {
+                            if !self.search_input.value().is_empty() {
+                                self.search_prev();
+                            }
                         }
                         
                         // Navigation: Go to end
                         (KeyCode::End, _) | (KeyCode::Char('G'), _) => {
                             if !self.filtered_symbols.is_empty() {
                                 self.selected_index = self.filtered_symbols.len() - 1;
+                                
+                                // Calculate the scroll position to show the last item at the bottom
+                                // of the visible area, not in the middle
+                                let max_visible = std::cmp::min(self.visible_height, self.filtered_symbols.len());
+                                
+                                if self.filtered_symbols.len() > max_visible {
+                                    // Set scroll offset to show the last page of items
+                                    // with the last item as the last visible row
+                                    self.scroll_offset = self.filtered_symbols.len() - max_visible;
+                                } else {
+                                    // If all items fit, no need to scroll
+                                    self.scroll_offset = 0;
+                                }
                             }
                         }
                         
@@ -324,13 +391,24 @@ impl App {
             return;
         }
 
-        // Make sure selected index is visible
+        // Ensure we have the correct visible_height value
+        let max_visible = std::cmp::min(self.visible_height, self.filtered_symbols.len());
+        
+        // Only scroll when reaching the edge of the view
+        // For scrolling up, move as soon as selection is above view
         if self.selected_index < self.scroll_offset {
-            // Need to scroll up
+            // Need to scroll up to show selected item at top
             self.scroll_offset = self.selected_index;
-        } else if self.selected_index >= self.scroll_offset + self.visible_height {
-            // Need to scroll down
-            self.scroll_offset = self.selected_index - self.visible_height + 1;
+        } 
+        // For scrolling down, wait until selection is at the last visible row
+        else if self.selected_index >= self.scroll_offset + max_visible {
+            // Need to scroll down just enough to show the selected item
+            // This ensures the selected item is always the last visible row
+            self.scroll_offset = self.selected_index - max_visible + 1;
+            
+            // But don't scroll past the end
+            let max_offset = self.filtered_symbols.len().saturating_sub(max_visible);
+            self.scroll_offset = std::cmp::min(self.scroll_offset, max_offset);
         }
     }
 
@@ -415,18 +493,24 @@ impl App {
     // After selection changes, update scroll and check if selection is in visible area
     fn select_next(&mut self) {
         if !self.filtered_symbols.is_empty() {
+            // First update the index
             self.selected_index = (self.selected_index + 1) % self.filtered_symbols.len();
+            
+            // Then update scroll position for visibility
             self.update_scroll();
         }
     }
     
     fn select_prev(&mut self) {
         if !self.filtered_symbols.is_empty() {
+            // First update the index
             self.selected_index = if self.selected_index > 0 {
                 self.selected_index - 1
             } else {
                 self.filtered_symbols.len() - 1
             };
+            
+            // Then update scroll position for visibility
             self.update_scroll();
         }
     }
@@ -434,9 +518,16 @@ impl App {
     fn select_page_down(&mut self) {
         if !self.filtered_symbols.is_empty() {
             // Move down by a page
-            let page_size = self.visible_height;
             let max_idx = self.filtered_symbols.len() - 1;
+            
+            // Use max_visible rather than full visible_height
+            let max_visible = std::cmp::min(self.visible_height, self.filtered_symbols.len());
+            let page_size = max_visible.saturating_sub(1); // Subtract 1 to leave one line overlap
+            
+            // Update the index, but don't exceed max_idx
             self.selected_index = std::cmp::min(self.selected_index + page_size, max_idx);
+            
+            // Then update scroll position for visibility
             self.update_scroll();
         }
     }
@@ -444,8 +535,14 @@ impl App {
     fn select_page_up(&mut self) {
         if !self.filtered_symbols.is_empty() {
             // Move up by a page
-            let page_size = self.visible_height;
+            // Use max_visible rather than full visible_height
+            let max_visible = std::cmp::min(self.visible_height, self.filtered_symbols.len());
+            let page_size = max_visible.saturating_sub(1); // Subtract 1 to leave one line overlap
+            
+            // Update the index
             self.selected_index = self.selected_index.saturating_sub(page_size);
+            
+            // Then update scroll position for visibility
             self.update_scroll();
         }
     }
@@ -532,10 +629,12 @@ impl App {
         }
     }
     
+    #[allow(dead_code)]
     pub fn selected_index(&self) -> usize {
         self.selected_index
     }
     
+    #[allow(dead_code)]
     pub fn scroll_offset(&self) -> usize {
         self.scroll_offset
     }
@@ -588,7 +687,86 @@ impl App {
         self.show_details
     }
     
+    #[allow(dead_code)]
     pub fn visible_height(&self) -> usize {
         self.visible_height
+    }
+    
+    fn select_next_section(&mut self) {
+        let sections_count = self.elf_file.sections.len();
+        // +1 for the "All" option
+        let total_options = sections_count + 1;
+        
+        if total_options > 0 {
+            // Move to next index, wrapping around if needed
+            self.section_select_index = (self.section_select_index + 1) % total_options;
+            self.update_section_scroll();
+        }
+    }
+    
+    fn select_prev_section(&mut self) {
+        let sections_count = self.elf_file.sections.len();
+        // +1 for the "All" option
+        let total_options = sections_count + 1;
+        
+        if total_options > 0 {
+            // Move to previous index, wrapping around if needed
+            self.section_select_index = if self.section_select_index > 0 {
+                self.section_select_index - 1
+            } else {
+                total_options - 1
+            };
+            self.update_section_scroll();
+        }
+    }
+    
+    // Update section selection popup scroll position
+    fn update_section_scroll(&mut self) {
+        // Maximum number of visible items in the popup
+        const VISIBLE_SECTIONS: usize = 10;
+        
+        // For scrolling up, move as soon as selection is above view
+        if self.section_select_index < self.section_select_scroll {
+            // Need to scroll up to show selected item
+            self.section_select_scroll = self.section_select_index;
+        }
+        // For scrolling down, wait until selection is at the last visible row
+        else if self.section_select_index >= self.section_select_scroll + VISIBLE_SECTIONS {
+            // Need to scroll down to show selected item as the last visible item
+            self.section_select_scroll = self.section_select_index - VISIBLE_SECTIONS + 1;
+            
+            // Calculate maximum offset
+            let total_items = self.elf_file.sections.len() + 1; // +1 for "All"
+            let max_offset = total_items.saturating_sub(VISIBLE_SECTIONS);
+            self.section_select_scroll = std::cmp::min(self.section_select_scroll, max_offset);
+        }
+    }
+    
+    // Reset section_select_index to match the currently selected section
+    fn update_section_select_index(&mut self) {
+        // Reset scroll position
+        self.section_select_scroll = 0;
+        
+        if let Some(selected) = &self.selected_section {
+            // Find the index of the selected section
+            for (i, section) in self.elf_file.sections.iter().enumerate() {
+                if section == selected {
+                    self.section_select_index = i + 1; // +1 because 0 is "All"
+                    self.update_section_scroll(); // Update scroll to ensure visibility
+                    return;
+                }
+            }
+        } else {
+            // "All" is selected (index 0)
+            self.section_select_index = 0;
+        }
+    }
+    
+    pub fn section_select_index(&self) -> usize {
+        self.section_select_index
+    }
+    
+    pub fn section_select_scroll(&self) -> usize {
+        self.section_select_scroll
     }
 }
