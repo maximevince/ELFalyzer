@@ -1,0 +1,81 @@
+# ELFalyzer
+
+A tool for analyzing ELF files. ELFalyzer extracts symbol information from ELF files, including size, address, section, and source file/line information.
+
+## Features
+
+- Lists all symbols in an ELF file
+- Shows symbol sizes, addresses, sections, and source information
+- Supports filtering by section (e.g., `.text`, `.data`, `.bss`)
+- Allows sorting by different fields (name, size, address, section, source)
+- Provides both a CLI version and a TUI version (TUI version may require specific terminal settings)
+
+## Installation
+
+```bash
+# Clone the repository
+git clone https://github.com/yourusername/elfalyzer.git
+cd elfalyzer
+
+# Build the project
+cargo build --release
+
+# The executable will be in target/release/elfalyzer
+```
+
+## Usage
+
+### CLI Version
+
+```bash
+# Basic usage - show all symbols sorted by size
+./elfalyzer /path/to/your/elf/file
+
+# Sort by name
+./elfalyzer /path/to/your/elf/file -s name
+
+# Filter by section and reverse sort order
+./elfalyzer /path/to/your/elf/file -S .text -s size -r
+
+# Show help
+./elfalyzer --help
+```
+
+#### Command-line options
+
+- `-S, --section <SECTION>`: Filter by section (e.g., ".text", ".data")
+- `-s, --sort <SORT>`: Sort by field (name, size, address, section, source)
+- `-r, --reverse`: Reverse sorting order
+- `-h, --help`: Show help information
+- `-V, --version`: Show version information
+
+### TUI Version (Experimental)
+
+```bash
+# Run the TUI version
+./elfalyzer-tui /path/to/your/elf/file
+```
+
+#### TUI Controls
+
+- Arrow keys/j/k: Navigate up and down
+- s: Change sort field
+- r: Reverse sort order
+- f: Filter symbols by text
+- c: Clear filter
+- a: Show all sections
+- Enter: Filter by section of selected symbol
+- h: Toggle help screen
+- q/Ctrl+c: Quit
+
+## License
+
+MIT
+
+## Acknowledgments
+
+- [object](https://crates.io/crates/object) - For ELF file parsing
+- [addr2line](https://crates.io/crates/addr2line) - For source file and line information
+- [ratatui](https://crates.io/crates/ratatui) - For the TUI interface
+- [crossterm](https://crates.io/crates/crossterm) - For terminal control
+- [clap](https://crates.io/crates/clap) - For command-line argument parsing

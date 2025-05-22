@@ -1,0 +1,29 @@
+[package]
+name = "elfalyzer"
+version = "0.1.0"
+edition = "2024"
+description = "A tool for analyzing ELF files"
+authors = ["Claude"]
+
+[[bin]]
+name = "elfalyzer"
+path = "src/main_cli.rs"
+
+[[bin]]
+name = "elfalyzer-tui"
+path = "src/main.rs"
+
+[dependencies]
+# ELF parsing
+object = "0.32.1"         # For ELF file parsing
+addr2line = "0.21.0"      # For source file and line information (compatible with object 0.32.1)
+
+# Terminal UI
+crossterm = "0.27.0"      # Terminal control
+ratatui = "0.25.0"        # TUI framework
+tui-input = "0.8.0"       # Input handling
+
+# Error handling and utilities
+anyhow = "1.0.79"         # Error handling
+clap = { version = "4.4.18", features = ["derive"] } # Command-line argument parsing
+path-clean = "1.0.1"      # Path normalization
