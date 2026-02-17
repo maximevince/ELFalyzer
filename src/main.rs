@@ -17,10 +17,13 @@ struct Args {
 
 fn main() -> Result<()> {
     let args = Args::parse();
-    
+
     // Verify file exists
     if !args.file_path.exists() {
-        return Err(anyhow::anyhow!("File not found: {}", args.file_path.display()));
+        return Err(anyhow::anyhow!(
+            "File not found: {}",
+            args.file_path.display()
+        ));
     }
 
     match app::App::new(args.file_path) {

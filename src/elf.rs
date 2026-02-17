@@ -31,30 +31,30 @@ impl ElfFile {
     pub fn new<P: AsRef<Path>>(path: P) -> Result<Self> {
         let path = path.as_ref().to_path_buf();
         eprintln!("Reading file: {}", path.display());
-        
+
         let file_data = match fs::read(&path) {
             Ok(data) => {
                 eprintln!("Read {} bytes from file", data.len());
                 data
-            },
+            }
             Err(e) => {
                 eprintln!("Error reading file: {}", e);
                 return Err(anyhow::anyhow!("Failed to read file: {}", e));
             }
         };
-        
+
         eprintln!("Parsing ELF file...");
         let object_file = match object::File::parse(&file_data[..]) {
             Ok(obj) => {
                 eprintln!("Successfully parsed ELF file");
                 obj
-            },
+            }
             Err(e) => {
                 eprintln!("Error parsing ELF: {}", e);
                 return Err(anyhow::anyhow!("Failed to parse ELF file: {}", e));
             }
         };
-        
+
         // Create addr2line context for source file/line info
         let addr2line_ctx = Context::new(&object_file)
             .map_err(|e| anyhow::anyhow!("Failed to create addr2line context: {}", e))
@@ -63,18 +63,25 @@ impl ElfFile {
         // Extract sections
         let mut sections = Vec::new();
         for section in object_file.sections() {
-            if let Some(name) = section.name().ok().and_then(|n| Some(n.to_string())) {
-                if !name.is_empty() {
-                    sections.push(name);
-                }
+            if let Some(name) = section
+                .name()
+                .ok()
+                .map(|n| n.to_string())
+                .filter(|n| !n.is_empty())
+            {
+                sections.push(name);
             }
         }
         sections.sort();
 
         // Create section map for quick lookups
-        let section_map = object_file.sections()
+        let section_map = object_file
+            .sections()
             .filter_map(|section| {
-                section.name().ok().map(|name| (section.index(), name.to_string()))
+                section
+                    .name()
+                    .ok()
+                    .map(|name| (section.index(), name.to_string()))
             })
             .collect::<HashMap<_, _>>();
 
@@ -86,7 +93,8 @@ impl ElfFile {
                 continue;
             }
 
-            let name = symbol.name()
+            let name = symbol
+                .name()
                 .map(|n| n.to_string())
                 .unwrap_or_else(|_| "[unknown]".to_string());
 
@@ -126,7 +134,11 @@ impl ElfFile {
     ) -> (Option<String>, Option<u32>) {
         if let Ok(Some(loc)) = ctx.find_location(addr) {
             let file = loc.file.map(|f| {
-                Path::new(f).to_path_buf().clean().to_string_lossy().to_string()
+                Path::new(f)
+                    .to_path_buf()
+                    .clean()
+                    .to_string_lossy()
+                    .to_string()
             });
             return (file, loc.line);
         }

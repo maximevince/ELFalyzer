@@ -3,7 +3,13 @@ name = "elfalyzer"
 version = "0.1.0"
 edition = "2024"
 description = "A tool for analyzing ELF files"
-authors = ["Claude"]
+authors = ["Maxime Vincent <maxime@veemax.be>"]
+license = "GPL-3.0"
+repository = "https://github.com/maximevince/ELFalyzer"
+readme = "README.md"
+keywords = ["elf", "binary", "analysis", "symbols", "tui"]
+categories = ["command-line-utilities", "development-tools"]
+rust-version = "1.85.0"
 
 [[bin]]
 name = "elfalyzer"

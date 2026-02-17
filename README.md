@@ -1,5 +1,7 @@
 # ELFalyzer
 
+[![CI](https://github.com/maximevince/ELFalyzer/actions/workflows/ci.yml/badge.svg)](https://github.com/maximevince/ELFalyzer/actions/workflows/ci.yml)
+
 A tool for analyzing ELF files. ELFalyzer extracts symbol information from ELF files, including size, address, section, and source file/line information.
 
 ## Features
@@ -12,15 +14,21 @@ A tool for analyzing ELF files. ELFalyzer extracts symbol information from ELF f
 
 ## Installation
 
+### From releases
+
+Download pre-built binaries from the [Releases](https://github.com/maximevince/ELFalyzer/releases) page.
+
+### From source
+
 ```bash
 # Clone the repository
-git clone https://github.com/yourusername/elfalyzer.git
-cd elfalyzer
+git clone https://github.com/maximevince/ELFalyzer.git
+cd ELFalyzer
 
 # Build the project
 cargo build --release
 
-# The executable will be in target/release/elfalyzer
+# The binaries will be in target/release/elfalyzer and target/release/elfalyzer-tui
 ```
 
 ## Usage
@@ -85,7 +93,7 @@ cargo build --release
 
 ## License
 
-MIT
+This project is licensed under the [GNU General Public License v3.0](LICENSE).
 
 ## Acknowledgments
 
